@@ -35,6 +35,18 @@ Each main capture yields 2,300 bidirectional TCP flows (2,450 in N1H); 37 captur
 
 `data/flows/*.csv.gz` holds all 37 flow tables. The raw pcaps (about 3 GB) are not stored; `gen.py` regenerates them.
 
+## Reproducing everything from scratch
+```
+sudo testbed/build_tools.sh                            # OpenSSL 3.5.4, nginx 1.29.3, curl 8.17.0, Python deps
+scripts/make_certs.sh                                  # test PKI of Table 1
+python3 scripts/make_www.py                            # static objects served by nginx
+sudo testbed/run_all.sh N1 C0_classical_ecdsa C1_classical_rsa C2_cliHybrid_srvClassical C3_hybrid_ecdsa \
+     C4_hybrid_rsa C5_hybrid_mldsa44 C6_hybrid_mldsa65 C7_mlkem768_mldsa65 C8_mlkem1024_mldsa87 C9_hybrid_mldsa44_slhCA
+sudo testbed/run_all.sh N2 ...same configs...
+for n in N1H N1R50 N1R90; do sudo testbed/run_all.sh $n C0_classical_ecdsa C3_hybrid_ecdsa C6_hybrid_mldsa65 C8_mlkem1024_mldsa87; done
+```
+`run_all.sh` captures each configuration (C0 twice) and writes `data/flows/*.csv.gz`. Fresh captures reproduce the reported effects; exact values vary slightly with timing and new keys. The flow tables used in the paper are included in `data/flows/`, so the steps below reproduce every reported number exactly without re-capturing.
+
 ## Reproducing the tables and figures
 ```
 python3 scripts/extract_all.py                         # pcaps -> data/flows (only if pcaps regenerated)

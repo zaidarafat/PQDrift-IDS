@@ -5,3 +5,4 @@ certs/*.key
 certs/*.csr
 certs/*.srl
 www/static/
+pcap/
