@@ -1,0 +1,7 @@
+data/pcap/
+__pycache__/
+*.pyc
+certs/*.key
+certs/*.csr
+certs/*.srl
+www/static/
