@@ -31,12 +31,17 @@ CONFIGS = {
     "C9_hybrid_mldsa44_slhCA": ("X25519MLKEM768", "X25519MLKEM768", "mldsa44slh"),
 }
 # one-way delay ms, jitter ms, MTU, rate
-NETS = {"N1": (10, 1, 1500, "none"), "N2": (50, 5, 1280, "10mbit")}
+NETS = {"N1": (10, 1, 1500, "none"), "N2": (50, 5, 1280, "10mbit"),
+        # supplementary runs on the N1 network: harder attack mix, and session resumption
+        "N1H": (10, 1, 1500, "none"), "N1R50": (10, 1, 1500, "none"),
+        "N1R90": (10, 1, 1500, "none")}
+RESUME = {"N1R50": 0.5, "N1R90": 0.9}   # probability that a curl client offers a stored ticket
 
 CLASSES = {  # label -> client IP
     "benign_web": "10.9.0.11", "benign_telemetry": "10.9.0.12", "benign_health": "10.9.0.13",
     "bruteforce": "10.9.0.14", "tls_flood": "10.9.0.15", "tls_recon": "10.9.0.16",
     "slow_post": "10.9.0.17", "exfiltration": "10.9.0.18", "portscan": "10.9.0.19",
+    "benign_upload": "10.9.0.20",   # harder mix only
 }
 
 
@@ -64,6 +69,7 @@ def main():
     a = ap.parse_args()
     cg, sg, sig = CONFIGS[a.config]
     d, j, mtu, rate = NETS[a.net]
+    hard = a.net.endswith("H"); resume = RESUME.get(a.net, 0.0)
     seed = abs(hash((a.config, a.net, a.rep))) % (2**31) if False else \
         (sum(map(ord, a.config + a.net)) * 1000 + a.rep)
     rnd = random.Random(seed)
@@ -82,6 +88,8 @@ def main():
     open(chain, "w").write(open(cert).read() + open(f"{ROOT}/certs/ca_{sig}.crt").read())
     conf = open(f"{HERE}/nginx.conf.tpl").read().replace("@CERT@", chain).replace(
         "@KEY@", key).replace("@GROUPS@", sg).replace("@WWW@", f"{ROOT}/www")
+    if resume:
+        conf = conf.replace("ssl_session_tickets off;", "ssl_session_tickets on;")
     open("/tmp/ng/nginx.conf", "w").write(conf)
     sh("pkill -f 'nginx: master' ; sleep 0.3")
     subprocess.run(f"ip netns exec srv {NGINX} -c /tmp/ng/nginx.conf", shell=True,
@@ -95,8 +103,17 @@ def main():
     base = (f"{CURL} -s --noproxy '*' -o /dev/null --http1.1 --cacert {ca} --resolve srv.test:443:10.9.0.2 "
             f"--curves {shlex.quote(cg)} --tlsv1.3 --connect-timeout 10 ")
     U = "https://srv.test"
+    os.makedirs("/tmp/ng/sess", exist_ok=True)
+    for f_ in os.listdir("/tmp/ng/sess"):
+        os.remove(os.path.join("/tmp/ng/sess", f_))
+    def rs(ip):
+        """With probability `resume`, use one of 16 ticket stores of this client."""
+        if resume and rnd.random() < resume:
+            return f"--ssl-sessions /tmp/ng/sess/{ip}_{rnd.randrange(16)}.txt "
+        return ""
     statics = sorted(os.listdir(f"{ROOT}/www/static"))
-    log = {"config": a.config, "net": a.net, "rep": a.rep, "seed": seed, "classes": {}}
+    log = {"config": a.config, "net": a.net, "rep": a.rep, "seed": seed, "hard": hard,
+           "resume": resume, "classes": {}}
     t0 = time.time()
 
     def phase(name, cmds, par, timeout=60):
@@ -109,7 +126,7 @@ def main():
     for _ in range(S(400)):
         k = rnd.randint(1, 8)
         urls = " ".join(f"{U}/static/{rnd.choice(statics)}" for _ in range(k))
-        cmds.append(cli(base + f"--interface {ip} {urls}"))
+        cmds.append(cli(base + rs(ip) + f"--interface {ip} {urls}"))
     phase("benign_web", cmds, 8)
 
     ip = CLASSES["benign_telemetry"]; cmds = []
@@ -118,20 +135,29 @@ def main():
         body = json.dumps({"dev": rnd.randint(1, 999), "t": [round(rnd.random(), 3)
                            for _ in range(rnd.randint(4, 60))]})
         r = rnd.choice(["2/s", "4/s", "6/s"])
-        cmds.append(cli(base + f"--interface {ip} --rate {r} -H 'Content-Type: application/json' "
+        cmds.append(cli(base + rs(ip) + f"--interface {ip} --rate {r} -H 'Content-Type: application/json' "
                         f"-d {shlex.quote(body)} " + " ".join([f"{U}/api/telemetry"] * k)))
     phase("benign_telemetry", cmds, 24)
 
     ip = CLASSES["benign_health"]
-    cmds = [cli(base + f"--interface {ip} {U}/status") for _ in range(S(300))]
+    cmds = [cli(base + rs(ip) + f"--interface {ip} {U}/status") for _ in range(S(300))]
     phase("benign_health", cmds, 6)
+
+    if hard:   # benign uploads (backups, photos): the benign counterpart of exfiltration
+        ip = CLASSES["benign_upload"]; cmds = []
+        os.makedirs("/tmp/ng/up", exist_ok=True)
+        for i in range(S(150)):
+            f = f"/tmp/ng/up/bu{i}.bin"
+            open(f, "wb").write(os.urandom(int(min(2e6, max(5e4, rnd.lognormvariate(12.0, 1.0))))))
+            cmds.append(cli(base + rs(ip) + f"--interface {ip} --data-binary @{f} {U}/upload"))
+        phase("benign_upload", cmds, 6, timeout=120)
 
     # ---------------- attacks ----------------
     ip = CLASSES["bruteforce"]; cmds = []
     for i in range(S(300)):
-        k = rnd.randint(1, 10)
+        k = rnd.randint(1, 2) if hard else rnd.randint(1, 10)
         body = f"user=admin&pass={rnd.getrandbits(40):x}"
-        cmds.append(cli(base + f"--interface {ip} -d {shlex.quote(body)} " + " ".join([f"{U}/login"] * k)))
+        cmds.append(cli(base + rs(ip) + f"--interface {ip} -d {shlex.quote(body)} " + " ".join([f"{U}/login"] * k)))
     phase("bruteforce", cmds, 12)
 
     # TLS handshake flood: half complete the handshake and close, half abort after the
@@ -140,6 +166,8 @@ def main():
     wrong_ca = f"{ROOT}/certs/ca_ec.crt" if sig != "ec" else f"{ROOT}/certs/ca_rsa2048.crt"
     for i in range(S(300)):
         anchor = ca if i % 2 == 0 else wrong_ca
+        if hard and i % 2 == 0:
+            cmds.append(cli(base + f"--interface {ip} {U}/status")); continue
         cmds.append(cli(f"{OSSL} s_client -connect 10.9.0.2:443 -bind {ip}:0 -servername srv.test "
                         f"-groups {shlex.quote(cg)} -CAfile {anchor} -verify_return_error "
                         f"</dev/null"))
@@ -167,16 +195,26 @@ def main():
     os.makedirs("/tmp/ng/up", exist_ok=True)
     for i in range(S(100)):
         f = f"/tmp/ng/up/slow{i}.bin"
-        open(f, "wb").write(os.urandom(rnd.randint(1500, 4000)))
-        lr = rnd.choice([300, 500, 800])
-        cmds.append(cli(base + f"--interface {ip} --limit-rate {lr} --data-binary @{f} {U}/upload"))
+        if hard:
+            open(f, "wb").write(os.urandom(rnd.randint(4000, 16000)))
+            lr = rnd.choice([2000, 3000, 5000])
+        else:
+            open(f, "wb").write(os.urandom(rnd.randint(1500, 4000)))
+            lr = rnd.choice([300, 500, 800])
+        cmds.append(cli(base + rs(ip) + f"--interface {ip} --limit-rate {lr} --data-binary @{f} {U}/upload"))
     phase("slow_post", cmds, 50, timeout=40)
 
     ip = CLASSES["exfiltration"]; cmds = []
     for i in range(S(100)):
         f = f"/tmp/ng/up/ex{i}.bin"
+        if hard:   # chunked, telemetry-like exfiltration: 3-12 POSTs of 2-20 kB at 2-4 req/s
+            open(f, "wb").write(os.urandom(rnd.randint(2000, 20000)))
+            k = rnd.randint(3, 12); r = rnd.choice(["2/s", "4/s"])
+            cmds.append(cli(base + rs(ip) + f"--interface {ip} --rate {r} --data-binary @{f} "
+                            + " ".join([f"{U}/upload"] * k)))
+            continue
         open(f, "wb").write(os.urandom(int(min(4e6, rnd.lognormvariate(12.5, 0.8)))))
-        cmds.append(cli(base + f"--interface {ip} --data-binary @{f} {U}/upload"))
+        cmds.append(cli(base + rs(ip) + f"--interface {ip} --data-binary @{f} {U}/upload"))
     phase("exfiltration", cmds, 6, timeout=120)
 
     ip = CLASSES["portscan"]

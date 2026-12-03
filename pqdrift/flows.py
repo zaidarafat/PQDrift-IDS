@@ -14,7 +14,7 @@ import dpkt
 LABELS = {"10.9.0.11": "benign_web", "10.9.0.12": "benign_telemetry",
           "10.9.0.13": "benign_health", "10.9.0.14": "bruteforce", "10.9.0.15": "tls_flood",
           "10.9.0.16": "tls_recon", "10.9.0.17": "slow_post", "10.9.0.18": "exfiltration",
-          "10.9.0.19": "portscan"}
+          "10.9.0.19": "portscan", "10.9.0.20": "benign_upload"}
 GROUPS = {0x001d: "X25519", 0x0017: "secp256r1", 0x0018: "secp384r1", 0x001e: "X448",
           0x0100: "ffdhe2048", 0x11ec: "X25519MLKEM768", 0x0201: "MLKEM768",
           0x0202: "MLKEM1024", 0x0200: "MLKEM512", 0x11eb: "SecP256r1MLKEM768",
@@ -23,6 +23,25 @@ N_SPL = 10
 PREFIX = 1 << 16  # bytes of each direction kept for TLS record parsing
 BINS = [(0, 128), (129, 256), (257, 512), (513, 1024), (1025, 1514)]
 FLAG = {"F": 0x01, "S": 0x02, "R": 0x04, "P": 0x08, "A": 0x10}
+
+
+def _server_psk(payload):
+    """True if the ServerHello accepts a pre-shared key (session resumption)."""
+    try:
+        if len(payload) < 9 or payload[0] != 22 or payload[5] != 2:
+            return False
+        p = 9 + 2 + 32
+        sid = payload[p]; p += 1 + sid + 2 + 1
+        ext_len = struct.unpack(">H", payload[p:p + 2])[0]; p += 2
+        end = min(len(payload), p + ext_len)
+        while p + 4 <= end:
+            et, el = struct.unpack(">HH", payload[p:p + 4])
+            if et == 41:
+                return True
+            p += 4 + el
+    except Exception:
+        pass
+    return False
 
 
 def _server_group(payload):
@@ -47,14 +66,14 @@ def _server_group(payload):
 
 class Flow:
     __slots__ = ("cli", "srv", "t", "size", "dirn", "flags", "win", "seqs", "retx",
-                 "ch_len", "group", "fin", "isn", "segs")
+                 "ch_len", "group", "fin", "isn", "segs", "psk")
 
     def __init__(self, cli, srv):
         self.cli, self.srv = cli, srv
         self.t, self.size, self.dirn, self.flags, self.win = [], [], [], [], []
         self.seqs = (set(), set()); self.retx = [0, 0]
         self.ch_len = 0; self.group = None; self.fin = False
-        self.isn = [None, None]; self.segs = ([], [])
+        self.isn = [None, None]; self.segs = ([], []); self.psk = False
 
 
 def read_flows(path):
@@ -119,6 +138,16 @@ def _records(segs):
     return out
 
 
+def _prefix(segs):
+    """Contiguous reassembled prefix of one direction (bytes)."""
+    buf = bytearray()
+    for off, _, data in sorted(segs):
+        if off > len(buf):
+            break
+        buf += data[len(buf) - off:]
+    return bytes(buf)
+
+
 def handshake_end(fl):
     """Index of the packet that completes the client's TLS 1.3 Finished, i.e. the
     client's first application_data (23) record; None if the handshake never completed
@@ -163,6 +192,7 @@ def features(fl):
     r["meta_label"] = LABELS[fl.cli[0]]
     r["meta_group"] = fl.group or "none"
     r["meta_clienthello_len"] = fl.ch_len
+    r["meta_resumed"] = int(_server_psk(_prefix(fl.segs[1])))
     r["meta_t0"] = fl.t[0]
     return r
 

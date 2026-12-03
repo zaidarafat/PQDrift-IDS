@@ -23,15 +23,17 @@ Code and flow data for the manuscript *"Post-Quantum TLS Migration Silently Brea
 
 Network profiles: **N1** has 10 ms one-way delay (RTT 20 ms), 1 ms jitter, MTU 1500 and no rate limit. **N2** has 50 ms one-way delay (RTT 100 ms), 5 ms jitter, MTU 1280 and a 10 Mbit/s limit.
 
+Robustness checks (revision): **N1H** = N1 network with a harder traffic mix (low-rate brute force, flood connections that mimic health checks, faster slow POST, chunked exfiltration, and a benign upload class from 10.9.0.20); **N1R50/N1R90** = N1 with TLS 1.3 session tickets, each curl client offering a stored ticket with probability 0.5/0.9. Captured for C0 (twice), C3, C6, C8. curl is built with `--enable-ssls-export` for `--ssl-sessions`.
+
 ## Flows (`pqdrift/flows.py`, `data/flows/`)
-Each capture yields 2,300 bidirectional TCP flows. Feature families:
+Each main capture yields 2,300 bidirectional TCP flows (2,450 in N1H); 37 captures, 85,850 flows in total. Feature families:
 - **NF**: NetFlow v2 fields.
 - **CIC**: CICFlowMeter-style statistics.
 - **SPL**: sizes and gaps of the first 10 packets.
 - **APP**: the handshake-aware meter. It parses TLS records and recomputes NF and CIC features over the packets after the client's TLS 1.3 Finished message.
 - **HSN**: handshake statistics normalised per server.
 
-`data/flows/*.csv.gz` holds all 22 flow tables. The raw pcaps (about 1.7 GB) are not stored; `gen.py` regenerates them.
+`data/flows/*.csv.gz` holds all 37 flow tables. The raw pcaps (about 3 GB) are not stored; `gen.py` regenerates them.
 
 ## Reproducing the tables and figures
 ```
@@ -41,6 +43,7 @@ python3 scripts/experiments.py N1 --seeds 5            # detection runs   -> res
 python3 scripts/experiments.py N2 --seeds 5
 python3 scripts/experiments.py N1 --seeds 5 --fsets APPHSN --tag _apphsn   # then append to N*_runs.csv
 python3 scripts/experiments.py N2 --seeds 5 --fsets APPHSN --tag _apphsn
-python3 scripts/analyze.py                             # Tables 4-7, stats -> results/tab_*.csv, stats_app.csv
+python3 scripts/analyze.py                             # Tables 4-8, stats -> results/tab_*.csv, stats_app.csv
+python3 scripts/experiments_extra.py N1H N1R50 N1R90   # Table 8 -> results/extra_*.csv
 python3 analysis/make_figures.py                       # Figs 1-4
 ```

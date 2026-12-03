@@ -1,0 +1,13 @@
+net,config,resumed_share_benign,resumed_share_all,hs_down_median,hs_down_mean
+N1H,C0_classical_ecdsa,0.0,0.0,1335.0,1335.622
+N1H,C3_hybrid_ecdsa,0.0,0.0,2475.0,2475.801
+N1H,C6_hybrid_mldsa65,0.0,0.0,16498.0,16498.401
+N1H,C8_mlkem1024_mldsa87,0.0,0.0,22388.0,22388.602
+N1R50,C0_classical_ecdsa,0.466,0.392,1334.0,977.339
+N1R50,C3_hybrid_ecdsa,0.455,0.378,2474.0,2134.241
+N1R50,C6_hybrid_mldsa65,0.423,0.359,16498.0,11147.293
+N1R50,C8_mlkem1024_mldsa87,0.444,0.38,22388.0,14664.85
+N1R90,C0_classical_ecdsa,0.823,0.693,424.0,702.923
+N1R90,C3_hybrid_ecdsa,0.815,0.706,1564.0,1836.051
+N1R90,C6_hybrid_mldsa65,0.834,0.717,1564.0,5791.622
+N1R90,C8_mlkem1024_mldsa87,0.818,0.702,2064.0,8114.872

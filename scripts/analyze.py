@@ -100,5 +100,29 @@ def main():
     print(pd.DataFrame(st).to_string())
 
 
+
+
+def extra():
+    """Table 8: harder attack mix and session resumption (results/extra_runs.csv)."""
+    import os
+    if not os.path.exists("results/extra_runs.csv"):
+        return
+    d = pd.read_csv("results/extra_runs.csv")
+    d["DR_tls"] = d[[f"DR_{a}" for a in TLS_ATT]].mean(axis=1)
+    d["cfg"] = d.test_cfg.map(SHORT)
+    rows = []
+    for net in ("N1H", "N1R50", "N1R90"):
+        for fs in ("ALL", "APP"):
+            for m in ("RF", "XGB", "MLP", "IF"):
+                b = d[(d.net == net) & (d.fset == fs) & (d.model == m)]
+                r = {"net": net, "fset": fs, "model": m}
+                for lab, cs in (("C0", ["C0"]), ("C3", ["C3"]), ("PQchain", ["C6", "C8"])):
+                    r[f"{lab}_FPR"] = 100 * b[(b.scenario == "S1_benign_migrated") & b.cfg.isin(cs)].FPR.mean()
+                    r[f"{lab}_DR"] = 100 * b[(b.scenario == "S2_full") & b.cfg.isin(cs)].DR_tls.mean()
+                rows.append(r)
+    pd.DataFrame(rows).round(1).to_csv("results/tab_extra.csv", index=False)
+
+
 if __name__ == "__main__":
     main()
+    extra()
